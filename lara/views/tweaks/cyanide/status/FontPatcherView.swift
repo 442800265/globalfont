@@ -141,6 +141,16 @@ struct FontPatcherView: View {
             return
         }
         let target = targets[targetIndex]
+        if FontOverwriteSafety.isBlockedTarget(target.path) {
+            status = L("Emoji/system-critical fonts are protected and cannot be overwritten.")
+            mgr.logmsg("[FontPatcher] refused protected target \(target.path)")
+            return
+        }
+        if let why = FontOverwriteSafety.validateSourceFont(font) {
+            status = why
+            mgr.logmsg("[FontPatcher] invalid source font: \(why)")
+            return
+        }
         working = true
         status = L("Adapting font…")
         DispatchQueue.global(qos: .userInitiated).async {
@@ -182,11 +192,16 @@ struct FontPatcherView: View {
             }
             let res = laramgr.shared.lara_overwritefile(target: target.path, data: patched)
             var ok = res.ok
-            if ok, let check = readFile(target.path) { ok = check == patched }
+            if ok, let check = readFile(target.path) {
+                let prefixOK = check.count >= patched.count && check.prefix(patched.count) == patched
+                let tailOK = check.dropFirst(patched.count).allSatisfy { $0 == 0 }
+                ok = prefixOK && tailOK
+            }
             try? fm.removeItem(atPath: outPath)
             DispatchQueue.main.async {
                 working = false
                 if ok {
+                    lara_flush_font_caches()
                     status = LF("Applied: %@", note)
                 } else {
                     status = L("Overwrite failed: \(res.message)")
@@ -206,6 +221,7 @@ struct FontPatcherView: View {
         working = true
         DispatchQueue.global(qos: .userInitiated).async {
             let res = laramgr.shared.lara_overwritefile(target: target.path, data: data)
+            if res.ok { lara_flush_font_caches() }
             DispatchQueue.main.async {
                 working = false
                 status = res.ok ? L("Original font restored. Respring to apply.") : L("Restore failed: \(res.message)")

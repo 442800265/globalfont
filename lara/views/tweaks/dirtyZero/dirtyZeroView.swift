@@ -32,15 +32,28 @@ struct dirtyZeroView: View {
     }
     
     private var ListedTweaksSection: some View {
-        ForEach($tweakArray) { $section in
-            if (section.name == "Risky Tweaks" && enableRiskyTweaks) || section.name != "Risky Tweaks" {
-                Section(header: HeaderDropdown(text: section.name, icon: section.icon, isExpanded: $section.isExpanded, useItemCount: true, itemCount: section.tweaks.count)) {
-                    if section.isExpanded {
-                        ForEach($section.tweaks) { $tweak in
-                            if (doubleSystemVersion() >= tweak.minSupportedVersion && doubleSystemVersion() <= tweak.maxSupportedVersion) || weonadebugbuild_pjbweouttahereexclamationmark {
-                                PlainToggle(text: tweak.name, icon: tweak.icon, isOn: $tweak.isOn)
-                            }
+        let ver = doubleSystemVersion()
+        return ForEach($tweakArray) { $section in
+            let visible = section.tweaks.filter {
+                (ver >= $0.minSupportedVersion && ver <= $0.maxSupportedVersion) || weonadebugbuild_pjbweouttahereexclamationmark
+            }
+            if !visible.isEmpty && ((section.name == "Risky Tweaks" && enableRiskyTweaks) || section.name != "Risky Tweaks") {
+                DisclosureGroup(isExpanded: $section.isExpanded) {
+                    ForEach($section.tweaks) { $tweak in
+                        if (ver >= tweak.minSupportedVersion && ver <= tweak.maxSupportedVersion) || weonadebugbuild_pjbweouttahereexclamationmark {
+                            PlainToggle(text: tweak.name, icon: tweak.icon, isOn: $tweak.isOn)
                         }
+                    }
+                } label: {
+                    HStack {
+                        HeaderLabel(text: section.name, icon: section.icon)
+                        Spacer()
+                        Text("\(visible.count)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color(.secondarySystemBackground), in: .capsule)
                     }
                 }
             }

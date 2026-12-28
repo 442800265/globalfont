@@ -28,6 +28,18 @@ private func loadMutablePropertyListDictionary(from url: URL) throws -> NSMutabl
 
 private func clearImmutableForOverwriteIfNeeded(path: String) -> String? {
     let majorVersion = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+
+    if majorVersion >= 17 {
+        let fm = FileManager.default
+        if fm.isWritableFile(atPath: path) { return nil }
+        let r1 = path.withCString { apfs_own($0, 501, 501) }
+        let r2 = path.withCString { apfs_mod($0, UInt16(S_IFREG | 0o644)) }
+        if r1 != 0 || r2 != 0 {
+            return "apfs_own/apfs_mod failed: own=\(r1) mod=\(r2)"
+        }
+        return nil
+    }
+
     guard majorVersion == 16 else { return nil }
 
     let fm = FileManager.default
@@ -91,6 +103,10 @@ final class laramgr: ObservableObject {
     @Published var showrespring: Bool = false
     
     @Published var showLogs: Bool = false
+    @Published var appInBackground: Bool = false
+    @Published var profileReady: Bool = false
+    @Published var mteSafeMode: Bool = false
+    @Published var mteDegradedMode: Bool = false
     
     var sbProc: RemoteCall?
     var ytProc: RemoteCall?
@@ -105,6 +121,7 @@ final class laramgr: ObservableObject {
     var pendingTeardownReinitAfter: Bool = true
     var pendingTeardownWaitSeconds: Double = 3.0
     var respringInProgress: Bool = false
+    var backgroundSuspendInFlight = false
     
     static let shared = laramgr()
     static let fontpath = "/System/Library/Fonts/Core/SFUI.ttf"
@@ -129,13 +146,20 @@ final class laramgr: ObservableObject {
             completion?(false)
             return
         }
-        guard lara_profile_ready() else {
+        // Revalidate the signed profile on every run.  This closes the
+        // fail-closed gap where a stale profile-ready flag let run() start
+        // ds_run() and hit PROFILE_INCOMPLETE on an unsupported build (#106).
+        let profileOK = lara_profile_init(nil, nil)
+        profileReady = profileOK
+        guard profileOK else {
+            let machine = String(cString: lara_profile_current_machine())
+            let build = String(cString: lara_profile_current_build())
             dsattempted = true
             dsfailed = true
-            dsstatus = L("Unsupported device or iOS build: no signed profile available")
-            print("[run] blocked: no signed profile for this device/build")
+            dsstatus = LF("Unsupported device or iOS build (%@ / %@): no signed profile available.", machine, build)
+            print("[run] blocked: no signed profile for \(machine)/\(build)")
             fflush(stdout)
-            logmsg("(offs) no signed profile for this device/build; exploit disabled gracefully")
+            logmsg("(offs) no signed profile for \(machine)/\(build); exploit disabled gracefully. Supported: iOS 27.0–27.2.1.")
             completion?(false)
             return
         }
@@ -184,6 +208,13 @@ final class laramgr: ObservableObject {
                     self.dsready = true
                     self.dsfailed = false
                     self.hasOffsets = true
+                    self.mteSafeMode = ds_hw_mte_enabled() != 0 && ds_mte_carrier_only() != 0
+                    self.mteDegradedMode = ds_hw_mte_enabled() != 0 && ds_mte_degraded_mode() != 0
+                    if self.mteSafeMode {
+                        self.logmsg("MTE hardware detected: socket-carrier-only mode (ANE DMA disabled).")
+                    } else if self.mteDegradedMode {
+                        self.logmsg("MTE hardware detected: socket carrier unavailable; ANE fallback active (may be unstable).")
+                    }
                     self.kernbase = ds_get_kernel_base()
                     self.kernslide = ds_get_kernel_slide()
                     self.logmsg("\n(ds) exploit success!")
@@ -420,13 +451,164 @@ final class laramgr: ObservableObject {
         lifecycleTeardownInFlight = false
     }
 
+    // Backgrounding keeps the kernel exploit/KRW/socket carrier alive but tears
+    // down the SpringBoard RemoteCall session and its status overlays.  Keeping
+    // a synthetic SpringBoard worker alive while the app is suspended allowed
+    // an app-switcher kill to leave SpringBoard with a dead exception port /
+    // parked thread (immediate reboot, #94 v1.0.30 log).  Foreground only
+    // reinitializes RemoteCall; ds_run() is never rerun.
+    func suspendForBackground(completion: @escaping () -> Void) {
+        if backgroundSuspendInFlight || lifecycleTeardownInFlight {
+            completion()
+            return
+        }
+        if appInBackground {
+            completion()
+            return
+        }
+        backgroundSuspendInFlight = true
+        sceneIsActive = false
+        appInBackground = true
+        lifecycleGeneration &+= 1
+        let hadRc = rcready || sbProc != nil || ytProc != nil
+        wasRcReadyBeforeLifecycle = hadRc
+        let proc = sbProc
+        let yt = ytProc
+        sbProc = nil
+        ytProc = nil
+        rcready = false
+        rcrunning = false
+        rcLastError = nil
+        print("[lifecycle] suspendForBackground begin hadRc=\(hadRc) proc=\(proc != nil) yt=\(yt != nil)")
+        fflush(stdout)
+        logmsg("lifecycle background: suspending RemoteCall/carrier (hadRc=\(hadRc)); exploit context preserved")
+        cleanupQueue.async { [weak self] in
+            cy_stop_all_status_overlays()
+            cy_quiesce_external_proc()
+            cy_clear_external_proc()
+            proc?.destroy()
+            yt?.destroy()
+            // Restore the kernel socket queue and close the carrier fds so an
+            // app-switcher SIGKILL cannot tear down a socket pointing at our
+            // user-page fake mbuf (#94). On MTE hardware the ANE backend is
+            // released after carrier setup, so a closed carrier could not be
+            // recreated on foreground; keep it active there.
+            if ds_mte_carrier_only() != 0 {
+                print("[lifecycle] suspendForBackground: MTE carrier-only mode; keeping socket carrier active")
+            } else {
+                ds_suspend_carrier()
+            }
+            print("[lifecycle] suspendForBackground cleanup done (carrier suspended)")
+            fflush(stdout)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.backgroundSuspendInFlight = false
+                completion()
+                if self.sceneIsActive && self.dsready {
+                    self.resumeAfterBackground()
+                }
+            }
+        }
+    }
+
+    func resumeAfterBackground() {
+        guard dsready else {
+            maybeReinitAfterLifecycle()
+            return
+        }
+        wasDsReadyBeforeLifecycle = false
+        let carrierRc = ds_resume_carrier()
+        print("[lifecycle] resumeAfterBackground carrier=\(carrierRc) hadRc=\(wasRcReadyBeforeLifecycle)")
+        fflush(stdout)
+        if wasRcReadyBeforeLifecycle {
+            wasRcReadyBeforeLifecycle = false
+            logmsg("lifecycle foreground: carrier resumed (\(carrierRc)); reinitializing RemoteCall only")
+            rcinitRecovering(process: "SpringBoard", migbypass: false)
+        } else {
+            logmsg("lifecycle foreground: carrier resumed (\(carrierRc)); exploit context preserved")
+        }
+    }
+
+    // Reinitialize RemoteCall with one clean retry if the first attempt fails
+    // after a background/foreground cycle (stale SpringBoard exception state).
+    func rcinitRecovering(process: String, migbypass: Bool = false, attempts: Int = 2) {
+        rcinit(process: process, migbypass: migbypass) { [weak self] ok in
+            guard let self else { return }
+            if ok { return }
+            guard attempts > 1, self.sceneIsActive, self.dsready else { return }
+            self.logmsg("lifecycle foreground: RemoteCall init failed; cleaning stale state and retrying")
+            self.cleanupQueue.async {
+                cy_clear_external_proc()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    guard let self, self.sceneIsActive, self.dsready, !self.rcready, !self.rcrunning else { return }
+                    self.rcinitRecovering(process: process, migbypass: migbypass, attempts: attempts - 1)
+                }
+            }
+        }
+    }
+
+    private func rebuildStaleRemoteCall(_ proc: RemoteCall, reason: String) {
+        logmsg("lifecycle foreground: \(reason); tearing down stale RemoteCall and reinitializing")
+        rcready = false
+        rcrunning = false
+        sbProc = nil
+        ytProc = nil
+        let generation = lifecycleGeneration
+        cleanupQueue.async { [weak self] in
+            cy_clear_external_proc()
+            proc.destroy()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.lifecycleGeneration == generation,
+                      self.sceneIsActive, self.dsready else { return }
+                self.rcinitRecovering(process: "SpringBoard", migbypass: false)
+            }
+        }
+    }
+
     func handleSceneBecameActive() {
-        print("[lifecycle] handleSceneBecameActive dsready=\(dsready) rcready=\(rcready) wasDs=\(wasDsReadyBeforeLifecycle) wasRc=\(wasRcReadyBeforeLifecycle) inFlight=\(lifecycleTeardownInFlight)")
+        print("[lifecycle] handleSceneBecameActive dsready=\(dsready) rcready=\(rcready) wasDs=\(wasDsReadyBeforeLifecycle) wasRc=\(wasRcReadyBeforeLifecycle) inFlight=\(lifecycleTeardownInFlight) suspend=\(backgroundSuspendInFlight)")
         fflush(stdout)
         sceneIsActive = true
+        appInBackground = false
+        cy_resume_external_proc()
         if showrespring {
             showrespring = false
             logmsg("(respring) overlay cleared on foreground")
+        }
+        if backgroundSuspendInFlight {
+            logmsg("lifecycle foreground: suspend still in flight; will resume when cleanup completes")
+            return
+        }
+        // Never rerun ds_run() on foreground: only reopen the socket carrier
+        // and reinitialize RemoteCall if it was active before suspension.
+        if dsready {
+            if let proc = sbProc, rcready {
+                let pid = proc.pid
+                if pid > 0 && kill(pid, 0) != 0 && errno == ESRCH {
+                    rebuildStaleRemoteCall(proc, reason: "SpringBoard pid \(pid) gone")
+                } else {
+                    // The synthetic worker / exception port can be invalidated
+                    // while backgrounded even though SpringBoard is alive.
+                    // Probe it off the main thread; rebuild if the call fails.
+                    let generation = lifecycleGeneration
+                    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                        guard let self else { return }
+                        let ping = self.rccall(name: "getpid", timeout: 1500)
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.lifecycleGeneration == generation,
+                                  self.sceneIsActive, self.dsready else { return }
+                            if ping == 0 {
+                                self.rebuildStaleRemoteCall(proc, reason: "RemoteCall health check failed (getpid=0)")
+                            } else {
+                                self.logmsg("lifecycle foreground: RemoteCall health ok (pid=\(ping)); preserving")
+                            }
+                        }
+                    }
+                }
+            } else {
+                resumeAfterBackground()
+            }
+            return
         }
         maybeReinitAfterLifecycle()
     }

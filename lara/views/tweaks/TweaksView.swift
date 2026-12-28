@@ -23,6 +23,21 @@ struct TweaksView: View {
                         .disabled(!mgr.vfsready)
                     NavigationLink("Fluidity", destination: FluidityTweakView(mgr: mgr))
                         .disabled(!mgr.rcready)
+                    NavigationLink(destination: CylinderTweaksView(mgr: mgr)) {
+                        HStack {
+                            Text(L("Cylinder"))
+                            Spacer()
+                            Text(L("NOT WORKING"))
+                                .font(.caption2)
+                                .fontWeight(.semibold)
+                                .foregroundColor(.orange)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.12))
+                                .clipShape(Capsule())
+                        }
+                    }
+                    .disabled(!mgr.dsready)
                 }
                 
                 Section(header: HeaderLabel(text: "Lock Screen", icon: "lock")) {
@@ -41,9 +56,13 @@ struct TweaksView: View {
                         .disabled(!mgr.sbxready)
                     NavigationLink("JIT Enabler", destination: JitView())
                         .disabled(!mgr.sbxready)
+                    NavigationLink(L("Camera Tweaks"), destination: CameraTweaksView(mgr: mgr))
+                        .disabled(!mgr.sbxready && !mgr.vfsready)
                 }
                 
                 Section(header: HeaderLabel(text: "User Interface", icon: "eye")) {
+                    NavigationLink(L("Animation Tweaks"), destination: AnimationTweaksView(mgr: mgr))
+                        .disabled(!mgr.sbxready && !mgr.vfsready)
                     NavigationLink("dirtyZero", destination: dirtyZeroView())
                         .disabled(!mgr.vfsready)
                     NavigationLink("Show Hidden Icons", destination: ShowHiddenIconsView(mgr: mgr))
@@ -57,6 +76,10 @@ struct TweaksView: View {
                 }
                 
                 Section(header: HeaderLabel(text: "System", icon: "gear")) {
+                    NavigationLink(L("System Tweaks"), destination: SystemTweaksView(mgr: mgr))
+                        .disabled(!mgr.sbxready && !mgr.vfsready)
+                    NavigationLink(L("Flag Flipper"), destination: FeatureFlagsView(mgr: mgr))
+                        .disabled(!mgr.sbxready && !mgr.vfsready)
                     NavigationLink("VarClean", destination: VarCleanView())
                         .disabled(!mgr.sbxready)
                     NavigationLink("Custom Overwrite", destination: CustomView(mgr: mgr))
@@ -84,11 +107,18 @@ struct TweaksView: View {
             .disabled(!mgr.dsready)
             .navigationTitle("Tweaks")
             .toolbar {
-                if selectedlogsdisplaymode == .toolbar {
-                    Button(action: {
-                        mgr.showLogs.toggle()
-                    }) {
-                        Image(systemName: "terminal")
+                ToolbarItem(placement: .navigationBarLeading) {
+                    NavigationLink(destination: LaraTweakLoaderView()) {
+                        Label(L("Tweak Loader"), systemImage: "switch.2").labelStyle(.titleAndIcon)
+                    }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if selectedlogsdisplaymode == .toolbar {
+                        Button(action: {
+                            mgr.showLogs.toggle()
+                        }) {
+                            Image(systemName: "terminal")
+                        }
                     }
                 }
             }
