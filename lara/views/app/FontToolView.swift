@@ -219,8 +219,8 @@ struct FontToolView: View {
     private var bottomBar: some View {
         HStack(spacing: 8) {
             bottomBtn("应用字体", "wand.and.stars", true) { apply() }
-            bottomBtn("还原字体", "arrow.uturn.backward", false) { restore() }
-            bottomBtn("注销设备", "arrow.clockwise", false) { mgr.respring() }
+            bottomBtn("还原字体", "arrow.counterclockwise", false) { restore() }
+            bottomBtn("注销设备", "power", false) { mgr.respring() }
             bottomBtn("日志", "terminal", false) { withAnimation { showLog.toggle() } }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
