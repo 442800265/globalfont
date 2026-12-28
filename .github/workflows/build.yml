@@ -1,0 +1,50 @@
+name: Build globalfont IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: xcodebuild -version && xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Build (unsigned)
+        run: |
+          set -e
+          xcodebuild -project lara.xcodeproj -scheme lara -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Package + sign (ldid)
+        run: |
+          set -e
+          brew install ldid
+          APP=$(find dd/Build/Products -maxdepth 2 -name "lara.app" -type d | head -1)
+          echo "APP=$APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/lara.app
+          cat > ent.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>get-task-allow</key><true/>
+            <key>com.apple.security.network.client</key><true/>
+          </dict></plist>
+          PLIST
+          ldid -Sent.plist Payload/lara.app/lara
+          for d in Payload/lara.app/Frameworks/*.dylib; do [ -f "$d" ] && ldid -Sent.plist "$d"; done
+          zip -qry globalfont.ipa Payload
+          ls -lh globalfont.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: globalfont-ipa
+          path: globalfont.ipa
+          if-no-files-found: error
