@@ -274,7 +274,7 @@ struct FontToolView: View {
             if fm.fileExists(atPath: dst) { try? fm.removeItem(atPath: dst) }
             var ok = false
             do { try fm.copyItem(at: u, to: URL(fileURLWithPath: dst)); ok = true }
-            catch { ok = fm.copyItem(atPath: u.path, toPath: dst) }
+            catch { ok = false }
             if ok && !fonts.contains(dst) { fonts.append(dst) }
             if scoped { u.stopAccessingSecurityScopedResource() }
         }
@@ -298,7 +298,7 @@ struct FontToolView: View {
         let attrs = (try? FileManager.default.attributesOfItem(atPath: src)) ?? [:]
         let srcSize = (attrs[.size] as? Int) ?? 0
         for t in targetPaths {
-            let tsz = mgr.vfssize(t)
+            let tsz = mgr.vfssize(path: t)
             if tsz <= 0 { mgr.logmsg("目标不存在，跳过 \(t)"); continue }
             if srcSize > Int(tsz) { mgr.logmsg("源(\(srcSize)B)>目标(\(tsz)B)，跳过防写坏 \(t)"); continue }
             backup(t)
@@ -314,7 +314,7 @@ struct FontToolView: View {
         let key = t.replacingOccurrences(of: "/", with: "_")
         let dst = dir + "/" + key
         if fm.fileExists(atPath: dst) { return }
-        if let data = mgr.vfsread(t, maxSize: 200 * 1024 * 1024) { try? data.write(to: URL(fileURLWithPath: dst)) }
+        if let data = mgr.vfsread(path: t, maxSize: 200 * 1024 * 1024) { try? data.write(to: URL(fileURLWithPath: dst)) }
     }
 
     private func restore() {

@@ -11,8 +11,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show Xcode
-        run: xcodebuild -version && xcodebuild -showsdks | grep -i iphoneos || true
+      - name: Select newest Xcode
+        run: |
+          echo "已安装 Xcode:"; ls -d /Applications/Xcode*.app 2>/dev/null
+          X26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | head -1)
+          if [ -n "$X26" ]; then
+            echo "使用 Xcode 26: $X26"
+            sudo xcode-select -s "$X26/Contents/Developer"
+          else
+            echo "没有 Xcode 26，用默认"
+          fi
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
 
       - name: Build (unsigned)
         run: |
