@@ -14,11 +14,15 @@ private let kNumeric    = "/System/Library/Fonts/Core/ADTNumeric.ttc"
 
 private func currentMachine() -> String {
     var u = utsname(); uname(&u)
-    return withUnsafePointer(to: &u.machine) {
-        $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: u.machine)) {
-            String(cString: $0)
+    let mirror = Mirror(reflecting: u.machine)
+    var s = ""
+    for child in mirror.children {
+        if let v = child.value as? Int8 {
+            if v == 0 { break }
+            s.append(Character(UnicodeScalar(UInt8(v))))
         }
     }
+    return s
 }
 private func machineName() -> String {
     let id = currentMachine()
