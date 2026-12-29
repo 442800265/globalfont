@@ -103,8 +103,21 @@ struct FontToolView: View {
     // MARK: 头部
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("全局字体更换").font(.system(size: 30, weight: .heavy)).foregroundColor(.white)
-            Text("应用字体后，注销设备即可生效").font(.system(size: 13)).foregroundColor(.gray)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("全局字体更换").font(.system(size: 30, weight: .heavy)).foregroundColor(.white)
+                    Text("应用字体后，注销设备即可生效").font(.system(size: 13)).foregroundColor(.gray)
+                }
+                Spacer()
+                Button { loadFonts(); showImport = true } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 46, height: 46)
+                        .background(C_ACCENT)
+                        .clipShape(Circle())
+                }
+            }
         }.padding(.top, 4)
     }
 
