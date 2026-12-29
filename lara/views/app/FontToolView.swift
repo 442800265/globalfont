@@ -114,7 +114,7 @@ struct FontToolView: View {
                         .font(.system(size: 22, weight: .bold))
                         .foregroundColor(.white)
                         .frame(width: 46, height: 46)
-                        .background(C_ACCENT)
+                        .background(Color(red:0.36,green:0.62,blue:1.0))
                         .clipShape(Circle())
                 }
             }
